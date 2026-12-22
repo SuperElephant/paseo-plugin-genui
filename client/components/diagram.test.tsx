@@ -1,0 +1,216 @@
+// Pop-out panning on web and non-clipping nested ScrollViews on mobile.
+import React from "react";
+import TestRenderer, { act } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const platform = { OS: "web" as "web" | "ios" };
+
+vi.mock("react-native", async () => {
+  const ReactModule = await import("react");
+  const host = (name: string) =>
+    ReactModule.forwardRef<unknown, Record<string, unknown>>(function HostComponent(props, ref) {
+      return ReactModule.createElement(name, { ...props, ref }, props.children as React.ReactNode);
+    });
+  return {
+    View: host("View"),
+    Text: host("Text"),
+    Pressable: host("Pressable"),
+    ScrollView: host("NativeScrollView"),
+    Modal: (props: Record<string, unknown>) =>
+      props.visible ? ReactModule.createElement("Modal", props, props.children as React.ReactNode) : null,
+    StyleSheet: { hairlineWidth: 1, create: <T,>(styles: T) => styles, flatten: (style: unknown) => style },
+    Platform: {
+      get OS() {
+        return platform.OS;
+      },
+      select: (choices: Record<string, unknown>) => choices[platform.OS] ?? choices.default,
+    },
+  };
+});
+
+vi.mock("@getpaseo/plugin/client/react-native", async () => {
+  const ReactModule = await import("react");
+  const host = (name: string) => (props: Record<string, unknown>) =>
+    ReactModule.createElement(name, props, props.children as React.ReactNode);
+  return {
+    Icon: host("Icon"),
+    Modal: Object.assign(host("HostModal"), { Content: host("HostModalContent") }),
+    TextInput: host("TextInput"),
+    copyText: () => undefined,
+    useToast: () => ({ show: () => undefined }),
+  };
+});
+
+vi.mock("@getpaseo/plugin/client/ui", async () => {
+  const ReactModule = await import("react");
+  const host = (name: string) => (props: Record<string, unknown>) =>
+    ReactModule.createElement(name, props, props.children as React.ReactNode);
+  return {
+    ExternalLink: () => null,
+    Markdown: host("Markdown"),
+    ScrollView: host("HostScrollView"),
+  };
+});
+
+vi.mock("@getpaseo/plugin/client", () => ({ openExternalUrl: () => undefined }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const { UiRuntimeContext } = await import("../runtime");
+const { Diagram } = await import("./diagram");
+
+type Listener = (event: Record<string, unknown>) => void;
+
+function makeTarget(rect = { left: 0, top: 0, width: 800, height: 600 }) {
+  const listeners = new Map<string, Set<Listener>>();
+  return {
+    addEventListener(type: string, listener: Listener) {
+      const set = listeners.get(type) ?? new Set<Listener>();
+      set.add(listener);
+      listeners.set(type, set);
+    },
+    removeEventListener(type: string, listener: Listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    getBoundingClientRect: () => rect,
+    emit(type: string, event: Record<string, unknown>) {
+      for (const listener of listeners.get(type) ?? []) listener(event);
+    },
+  };
+}
+
+let renderer: TestRenderer.ReactTestRenderer | undefined;
+const previousWindow = (globalThis as { window?: unknown }).window;
+
+afterEach(() => {
+  act(() => renderer?.unmount());
+  renderer = undefined;
+  if (previousWindow === undefined) {
+    delete (globalThis as { window?: unknown }).window;
+  } else {
+    (globalThis as { window?: unknown }).window = previousWindow;
+  }
+});
+
+const props = {
+  mermaid: "flowchart LR\n  A[Start] --> B[Middle]\n  B --> C[End]",
+  details: { A: "First node detail" },
+} as never;
+
+function mount(os: "web" | "ios", stageTarget = makeTarget()) {
+  platform.OS = os;
+  const runtime = {
+    theme: { colors: new Proxy({}, { get: () => "#000" }) },
+    monoFont: "mono",
+    compact: false,
+  } as never;
+  act(() => {
+    renderer = TestRenderer.create(
+      <UiRuntimeContext.Provider value={runtime}>
+        <Diagram props={props} />
+      </UiRuntimeContext.Provider>,
+      {
+        createNodeMock: () => stageTarget,
+      },
+    );
+  });
+  return renderer!;
+}
+
+function openPopOut(r: TestRenderer.ReactTestRenderer) {
+  const button = r.root.find(
+    (n) =>
+      (n.type as unknown) === "Pressable" &&
+      n.findAll((c) => (c.type as unknown) === "Icon" && c.props.name === "Maximize2").length > 0,
+  );
+  act(() => button.props.onPress());
+}
+
+function measureStage(r: TestRenderer.ReactTestRenderer, width = 800, height = 600) {
+  const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+  const stage = modal.findAll((n) => (n.type as unknown) === "View" && typeof n.props.onLayout === "function")[0]!;
+  act(() => stage.props.onLayout({ nativeEvent: { layout: { width, height } } }));
+}
+
+function positionOfDrawing(r: TestRenderer.ReactTestRenderer): { left: number; top: number } {
+  const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+  const positioned = modal.find(
+    (n) => (n.type as unknown) === "View" && n.props.style?.position === "absolute" && typeof n.props.style?.left === "number",
+  );
+  return { left: positioned.props.style.left, top: positioned.props.style.top };
+}
+
+function texts(root: TestRenderer.ReactTestInstance) {
+  return root
+    .findAll((n) => (n.type as unknown) === "Text")
+    .map((n) => n.children.filter((c): c is string => typeof c === "string").join(""));
+}
+
+describe("Diagram PopOut", () => {
+  it("bounds the inner horizontal ScrollView and switches to flex-start on overflow on mobile", () => {
+    const r = mount("ios");
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const zoomIn = modal.findByProps({ accessibilityLabel: "Zoom in" });
+    act(() => zoomIn.props.onPress());
+    act(() => zoomIn.props.onPress());
+
+    const scrolls = modal.findAll((n) => (n.type as unknown) === "HostScrollView");
+    const vertical = scrolls.find((n) => !n.props.horizontal)!;
+    const horizontal = scrolls.find((n) => n.props.horizontal === true)!;
+
+    expect(vertical.props.style.flex).toBe(1);
+    expect(horizontal.props.style.width).toBe("100%");
+    expect(horizontal.props.contentContainerStyle.justifyContent).toBe("flex-start");
+  });
+
+  it("supports wheel pan, drag pan without triggering details, node click, and reset on web", () => {
+    const win = makeTarget();
+    const stageTarget = makeTarget({ left: 0, top: 0, width: 800, height: 600 });
+    (globalThis as { window?: unknown }).window = win;
+
+    const r = mount("web", stageTarget);
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const zoomIn = modal.findByProps({ accessibilityLabel: "Zoom in" });
+    const reset = modal.findByProps({ accessibilityLabel: "Fit to window" });
+
+    act(() => zoomIn.props.onPress());
+    expect(texts(modal)).toContain("125%");
+    const centered = positionOfDrawing(r);
+
+    const preventDefault = vi.fn();
+    act(() => stageTarget.emit("wheel", { ctrlKey: false, metaKey: false, deltaX: 40, deltaY: 20, deltaMode: 0, preventDefault }));
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    const afterWheel = positionOfDrawing(r);
+    expect(afterWheel.left).toBe(centered.left - 40);
+    expect(afterWheel.top).toBeLessThanOrEqual(centered.top);
+
+    // Dragging shifts the drawing and suppresses node detail selection on release.
+    act(() => stageTarget.emit("pointerdown", { button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointermove", { button: 0, clientX: 250, clientY: 230 }));
+    act(() => win.emit("pointerup", {}));
+    const afterDrag = positionOfDrawing(r);
+    expect(afterDrag.left).toBe(afterWheel.left + 50);
+
+    const nodeWithDetail = modal.findAll((n) => (n.type as unknown) === "Pressable" && !n.props.accessibilityLabel)[0]!;
+    act(() => nodeWithDetail.props.onPress());
+    expect(texts(modal)).not.toContain("First node detail");
+
+    // A plain click (pointerdown without movement) still opens the detail panel.
+    act(() => stageTarget.emit("pointerdown", { button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointerup", {}));
+    act(() => nodeWithDetail.props.onPress());
+    expect(texts(modal)).toContain("First node detail");
+
+    // Fit to window resets both zoom and pan.
+    act(() => reset.props.onPress());
+    expect(texts(modal)).toContain("100%");
+    const afterReset = positionOfDrawing(r);
+    expect(afterReset.left).toBe(16);
+  });
+});
