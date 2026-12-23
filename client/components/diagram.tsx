@@ -293,7 +293,24 @@ type WheelLike = {
   deltaMode: number;
   preventDefault(): void;
 };
-type KeyLike = { key?: string; preventDefault(): void };
+type EventTargetLike = { tagName?: string; isContentEditable?: boolean };
+type KeyLike = {
+  key?: string;
+  target?: EventTargetLike | null;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  preventDefault(): void;
+};
+
+const EDITABLE_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+function isEditableTarget(target?: EventTargetLike | null): boolean {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+  return EDITABLE_TAGS.has(tag);
+}
 type DomTarget = {
   addEventListener(type: string, listener: (event: never) => void, options?: { passive: boolean }): void;
   removeEventListener(type: string, listener: (event: never) => void): void;
@@ -388,12 +405,21 @@ function PopOut({
     if (!win || !node) return;
 
     let drag: { px: number; py: number; x: number; y: number } | null = null;
+    let clearMovedTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cancelMovedReset = () => {
+      if (clearMovedTimer !== null) {
+        clearTimeout(clearMovedTimer);
+        clearMovedTimer = null;
+      }
+    };
 
     const onKey = (e: KeyLike) => {
       if (e.key === "Escape") {
         onCloseRef.current();
         return;
       }
+      if (isEditableTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "0") {
         commitViewRef.current(1, { x: 0, y: 0 });
         return;
@@ -430,6 +456,7 @@ function PopOut({
 
     const onDown = (e: PointerLike) => {
       if (e.button !== 0) return;
+      cancelMovedReset();
       movedRef.current = false;
       const cur = latestRef.current;
       drag = { px: e.clientX, py: e.clientY, x: cur.pan.x, y: cur.pan.y };
@@ -447,8 +474,16 @@ function PopOut({
     };
 
     const onUp = () => {
+      if (drag === null) return;
       drag = null;
       setDragging(false);
+      if (movedRef.current) {
+        cancelMovedReset();
+        clearMovedTimer = setTimeout(() => {
+          clearMovedTimer = null;
+          movedRef.current = false;
+        }, 0);
+      }
     };
 
     const noDrag = (e: { preventDefault(): void }) => e.preventDefault();
@@ -461,6 +496,8 @@ function PopOut({
     win.addEventListener("pointercancel", onUp);
     node.addEventListener("dragstart", noDrag);
     return () => {
+      cancelMovedReset();
+      movedRef.current = false;
       win.removeEventListener("keydown", onKey);
       node.removeEventListener("wheel", onWheel);
       node.removeEventListener("pointerdown", onDown);
@@ -472,7 +509,10 @@ function PopOut({
   }, [web]);
 
   const handleSelectDetail = (detail: DiagramDetail) => {
-    if (movedRef.current) return;
+    if (movedRef.current) {
+      movedRef.current = false;
+      return;
+    }
     onSelectDetail(detail);
   };
 

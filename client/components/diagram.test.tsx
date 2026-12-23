@@ -56,6 +56,7 @@ vi.mock("@getpaseo/plugin/client", () => ({ openExternalUrl: () => undefined }))
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const { POP_OUT_KEY_PAN } = await import("../../shared/diagram/zoom");
 const { UiRuntimeContext } = await import("../runtime");
 const { Diagram } = await import("./diagram");
 
@@ -83,6 +84,7 @@ let renderer: TestRenderer.ReactTestRenderer | undefined;
 const previousWindow = (globalThis as { window?: unknown }).window;
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => renderer?.unmount());
   renderer = undefined;
   if (previousWindow === undefined) {
@@ -212,5 +214,74 @@ describe("Diagram PopOut", () => {
     expect(texts(modal)).toContain("100%");
     const afterReset = positionOfDrawing(r);
     expect(afterReset.left).toBe(16);
+  });
+
+  it("ignores view shortcuts when focus is in an editable control or a modifier is held", () => {
+    const win = makeTarget();
+    const stageTarget = makeTarget({ left: 0, top: 0, width: 800, height: 600 });
+    (globalThis as { window?: unknown }).window = win;
+
+    const r = mount("web", stageTarget);
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const zoomIn = modal.findByProps({ accessibilityLabel: "Zoom in" });
+    act(() => zoomIn.props.onPress());
+    expect(texts(modal)).toContain("125%");
+    const before = positionOfDrawing(r);
+
+    const preventDefault = vi.fn();
+    act(() => {
+      win.emit("keydown", { key: "0", target: { tagName: "INPUT" }, preventDefault });
+      win.emit("keydown", { key: "ArrowRight", target: { tagName: "TEXTAREA" }, preventDefault });
+      win.emit("keydown", { key: "ArrowDown", target: { tagName: "select" }, preventDefault });
+      win.emit("keydown", { key: "ArrowLeft", target: { isContentEditable: true }, preventDefault });
+      win.emit("keydown", { key: "0", metaKey: true, preventDefault });
+    });
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(texts(modal)).toContain("125%");
+    expect(positionOfDrawing(r)).toEqual(before);
+
+    act(() => win.emit("keydown", { key: "ArrowRight", preventDefault }));
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(positionOfDrawing(r).left).toBe(before.left - POP_OUT_KEY_PAN);
+
+    act(() => win.emit("keydown", { key: "0", preventDefault }));
+    expect(texts(modal)).toContain("100%");
+  });
+
+  it("clears drag click suppression after pointer release so keyboard activation still works", () => {
+    vi.useFakeTimers();
+    const win = makeTarget();
+    const stageTarget = makeTarget({ left: 0, top: 0, width: 800, height: 600 });
+    (globalThis as { window?: unknown }).window = win;
+
+    const r = mount("web", stageTarget);
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const zoomIn = modal.findByProps({ accessibilityLabel: "Zoom in" });
+    act(() => zoomIn.props.onPress());
+
+    const nodeWithDetail = modal.findAll((n) => (n.type as unknown) === "Pressable" && !n.props.accessibilityLabel)[0]!;
+
+    // Immediate synthetic click right after drag release stays suppressed.
+    act(() => stageTarget.emit("pointerdown", { button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointermove", { button: 0, clientX: 250, clientY: 230 }));
+    act(() => win.emit("pointerup", {}));
+    act(() => nodeWithDetail.props.onPress());
+    expect(texts(modal)).not.toContain("First node detail");
+
+    // Drag over empty space (no click), let the release turn finish, then activate via keyboard (no pointerdown).
+    act(() => stageTarget.emit("pointerdown", { button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointermove", { button: 0, clientX: 250, clientY: 230 }));
+    act(() => win.emit("pointerup", {}));
+    act(() => {
+      vi.runAllTimers();
+    });
+    act(() => nodeWithDetail.props.onPress());
+    expect(texts(modal)).toContain("First node detail");
   });
 });
