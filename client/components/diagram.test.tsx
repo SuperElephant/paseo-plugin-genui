@@ -338,4 +338,30 @@ describe("Diagram PopOut", () => {
     act(() => win.emit("pointermove", { pointerId: 1, button: 0, clientX: 300, clientY: 200 }));
     expect(positionOfDrawing(r)).toEqual(afterRelease);
   });
+
+  it("preserves detail clicks when jitter occurs solely along an unpannable axis", () => {
+    const win = makeTarget();
+    const stageTarget = makeTarget({ left: 0, top: 0, width: 800, height: 600 });
+    (globalThis as { window?: unknown }).window = win;
+
+    const r = mount("web", stageTarget);
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const zoomIn = modal.findByProps({ accessibilityLabel: "Zoom in" });
+    act(() => zoomIn.props.onPress());
+    const before = positionOfDrawing(r);
+    const nodeWithDetail = modal.findAll((n) => (n.type as unknown) === "Pressable" && !n.props.accessibilityLabel)[0]!;
+
+    // At 125% zoom on the horizontal flowchart, X overflows while Y stays pinned.
+    // A 24px vertical jitter produces zero clamped displacement, so the click must survive.
+    act(() => stageTarget.emit("pointerdown", { pointerId: 1, button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointermove", { pointerId: 1, button: 0, clientX: 200, clientY: 224 }));
+    act(() => win.emit("pointerup", { pointerId: 1 }));
+    expect(positionOfDrawing(r)).toEqual(before);
+
+    act(() => nodeWithDetail.props.onPress());
+    expect(texts(modal)).toContain("First node detail");
+  });
 });

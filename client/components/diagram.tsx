@@ -364,8 +364,8 @@ function PopOut({
   const canPan = canPanPopOut(stage, scaled, POP_PADDING);
   const shownPan = clampPopOutPan(pan, stage, scaled, POP_PADDING);
 
-  const latestRef = useRef({ zoom, pan: shownPan, stage, natural, canPan });
-  latestRef.current = { zoom, pan: shownPan, stage, natural, canPan };
+  const latestRef = useRef({ zoom, pan: shownPan, stage, natural, scaled, canPan });
+  latestRef.current = { zoom, pan: shownPan, stage, natural, scaled, canPan };
 
   const commitView = (nextZoom: number, nextPan: Point) => {
     const cur = latestRef.current;
@@ -379,6 +379,7 @@ function PopOut({
       ...cur,
       zoom: nextZoom,
       pan: clampedPan,
+      scaled: nextScaled,
       canPan: canPanPopOut(cur.stage, nextScaled, POP_PADDING),
     };
     setZoom(nextZoom);
@@ -467,11 +468,12 @@ function PopOut({
       if (drag === null || (drag.id !== undefined && e.pointerId !== drag.id)) return;
       const dx = e.clientX - drag.px;
       const dy = e.clientY - drag.py;
-      if (!movedRef.current && Math.hypot(dx, dy) < 4) return;
+      const cur = latestRef.current;
+      const clamped = clampPopOutPan({ x: drag.x + dx, y: drag.y + dy }, cur.stage, cur.scaled, POP_PADDING);
+      if (!movedRef.current && Math.hypot(clamped.x - drag.x, clamped.y - drag.y) < 4) return;
       movedRef.current = true;
       setDragging(true);
-      const cur = latestRef.current;
-      commitViewRef.current(cur.zoom, { x: drag.x + dx, y: drag.y + dy });
+      commitViewRef.current(cur.zoom, clamped);
     };
 
     const onUp = (e?: Pick<PointerLike, "pointerId">) => {
