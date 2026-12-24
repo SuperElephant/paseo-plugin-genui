@@ -281,7 +281,7 @@ function DetailPanel({
 
 const POP_PADDING = 16;
 
-type PointerLike = { clientX: number; clientY: number; button: number };
+type PointerLike = { pointerId?: number; clientX: number; clientY: number; button: number };
 type WheelLike = {
   ctrlKey: boolean;
   metaKey: boolean;
@@ -404,7 +404,7 @@ function PopOut({
     const node = stageRef.current as unknown as DomTarget | null;
     if (!win || !node) return;
 
-    let drag: { px: number; py: number; x: number; y: number } | null = null;
+    let drag: { id?: number; px: number; py: number; x: number; y: number } | null = null;
     let clearMovedTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cancelMovedReset = () => {
@@ -455,15 +455,16 @@ function PopOut({
     };
 
     const onDown = (e: PointerLike) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || drag !== null) return;
       cancelMovedReset();
       movedRef.current = false;
       const cur = latestRef.current;
-      drag = { px: e.clientX, py: e.clientY, x: cur.pan.x, y: cur.pan.y };
+      if (!cur.canPan) return;
+      drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: cur.pan.x, y: cur.pan.y };
     };
 
     const onMove = (e: PointerLike) => {
-      if (drag === null) return;
+      if (drag === null || (drag.id !== undefined && e.pointerId !== drag.id)) return;
       const dx = e.clientX - drag.px;
       const dy = e.clientY - drag.py;
       if (!movedRef.current && Math.hypot(dx, dy) < 4) return;
@@ -473,8 +474,8 @@ function PopOut({
       commitViewRef.current(cur.zoom, { x: drag.x + dx, y: drag.y + dy });
     };
 
-    const onUp = () => {
-      if (drag === null) return;
+    const onUp = (e?: Pick<PointerLike, "pointerId">) => {
+      if (drag === null || (drag.id !== undefined && e?.pointerId !== drag.id)) return;
       drag = null;
       setDragging(false);
       if (movedRef.current) {

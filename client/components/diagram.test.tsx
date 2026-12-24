@@ -284,4 +284,58 @@ describe("Diagram PopOut", () => {
     act(() => nodeWithDetail.props.onPress());
     expect(texts(modal)).toContain("First node detail");
   });
+
+  it("preserves detail clicks when pointer jitter happens while unpannable", () => {
+    const win = makeTarget();
+    const stageTarget = makeTarget({ left: 0, top: 0, width: 800, height: 600 });
+    (globalThis as { window?: unknown }).window = win;
+
+    const r = mount("web", stageTarget);
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const nodeWithDetail = modal.findAll((n) => (n.type as unknown) === "Pressable" && !n.props.accessibilityLabel)[0]!;
+
+    // Fitted diagram cannot pan (100% zoom), so moving >=4px must not swallow the node click.
+    act(() => stageTarget.emit("pointerdown", { pointerId: 1, button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointermove", { pointerId: 1, button: 0, clientX: 212, clientY: 208 }));
+    act(() => win.emit("pointerup", { pointerId: 1 }));
+    act(() => nodeWithDetail.props.onPress());
+    expect(texts(modal)).toContain("First node detail");
+  });
+
+  it("binds panning to the initiating pointerId and ignores secondary pointers", () => {
+    const win = makeTarget();
+    const stageTarget = makeTarget({ left: 0, top: 0, width: 800, height: 600 });
+    (globalThis as { window?: unknown }).window = win;
+
+    const r = mount("web", stageTarget);
+    openPopOut(r);
+    measureStage(r, 800, 600);
+
+    const modal = r.root.find((n) => (n.type as unknown) === "Modal");
+    const zoomIn = modal.findByProps({ accessibilityLabel: "Zoom in" });
+    act(() => zoomIn.props.onPress());
+
+    act(() => stageTarget.emit("pointerdown", { pointerId: 1, button: 0, clientX: 200, clientY: 200 }));
+    act(() => win.emit("pointermove", { pointerId: 1, button: 0, clientX: 250, clientY: 200 }));
+    const afterFirstMove = positionOfDrawing(r);
+
+    // Secondary pointerdown, pointermove, and pointerup must not hijack or end pointer 1's drag.
+    act(() => stageTarget.emit("pointerdown", { pointerId: 2, button: 0, clientX: 400, clientY: 200 }));
+    act(() => win.emit("pointermove", { pointerId: 2, button: 0, clientX: 460, clientY: 200 }));
+    act(() => win.emit("pointerup", { pointerId: 2 }));
+    expect(positionOfDrawing(r)).toEqual(afterFirstMove);
+
+    // Original pointer still drags relative to its own origin.
+    act(() => win.emit("pointermove", { pointerId: 1, button: 0, clientX: 270, clientY: 200 }));
+    expect(positionOfDrawing(r).left).toBe(afterFirstMove.left + 20);
+
+    // Releasing pointer 1 ends the drag; later moves are ignored.
+    const afterRelease = positionOfDrawing(r);
+    act(() => win.emit("pointerup", { pointerId: 1 }));
+    act(() => win.emit("pointermove", { pointerId: 1, button: 0, clientX: 300, clientY: 200 }));
+    expect(positionOfDrawing(r)).toEqual(afterRelease);
+  });
 });
