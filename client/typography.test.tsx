@@ -109,4 +109,28 @@ describe("Text selectable defaults", () => {
     );
     expect(findText(ios, "Control").props.selectable).toBeUndefined();
   });
+
+  it("propagates explicit selectable={true} opt-ins inside NonSelectable to nested Text spans", () => {
+    const web = mount(
+      "web",
+      <NonSelectable>
+        <Text selectable>
+          <Text>Nested opt-in</Text>
+          <Text selectable={false}>Nested opt-out</Text>
+        </Text>
+      </NonSelectable>,
+    );
+    expect(findText(web, "Nested opt-in").props.selectable).toBe(true);
+    expect(findText(web, "Nested opt-out").props.selectable).toBe(false);
+
+    const ios = mount(
+      "ios",
+      <NonSelectable>
+        <Text selectable>
+          <Text>Nested opt-in</Text>
+        </Text>
+      </NonSelectable>,
+    );
+    expect(findText(ios, "Nested opt-in").props.selectable).toBeUndefined();
+  });
 });

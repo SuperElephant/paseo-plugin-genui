@@ -109,9 +109,9 @@ export const Text = forwardRef<RNText, TextProps>(function ScaledText(
   if (resolved.isMono) {
     content = <InMonoContext.Provider value={true}>{content}</InMonoContext.Provider>;
   }
-  if (selectable === false && inheritedSelectable !== false) {
+  if (selectable !== undefined && selectable !== inheritedSelectable) {
     content = (
-      <DefaultSelectableContext.Provider value={false}>
+      <DefaultSelectableContext.Provider value={selectable}>
         {content}
       </DefaultSelectableContext.Provider>
     );
